@@ -1,0 +1,23 @@
+# URUTAN = ID KELAS YOLO dan HARUS sama dgn hardcode C++: 0 hijau, 1 merah, 2 sbox, 3 ubox.
+# URUTAN = ID KELAS YOLO (0,1,2,...). Ganti nama/jumlah sesuai objek lomba,
+# lalu kalibrasi warnanya: python 2_calibrate_hsv.py --images ~/kki_data/raw
+# (nilai HSV di bawah cuma CONTOH awal, wajib dikalibrasi ulang di lokasi)
+params:
+  min_area: 150        # piksel^2, kontur lebih kecil dibuang
+  max_aspect: 3.0      # rasio sisi panjang/pendek maksimum bounding box
+  min_solidity: 0.55   # area kontur / area convex hull (buang bentuk bolong/aneh)
+  blur: 5              # Gaussian blur sebelum threshold (ganjil)
+  ignore_top: 0.0      # abaikan sebagian atas gambar (0.0-1.0), mis. langit/horizon
+  max_per_class: 6     # lebih dari ini dalam 1 gambar -> masuk review_list
+classes:
+  - name: hijau
+    color_check: true    # auto-label v2: kotak model dicek ulang dgn HSV (hanya utk warna solid yg sudah dikalibrasi)
+    ranges: [[[40, 80, 50], [85, 255, 255]]]
+  - name: merah
+    color_check: true
+    ranges: [[[0, 120, 70], [8, 255, 255]], [[172, 120, 70], [179, 255, 255]]]
+  # sbox/ubox: rentang di bawah cuma PLACEHOLDER (kuning/biru), kalibrasi ulang. ubox terendam -> warna bergeser, HSV kurang andal
+  - name: sbox
+    ranges: [[[20, 100, 100], [35, 255, 255]]]
+  - name: ubox
+    ranges: [[[95, 100, 50], [130, 255, 255]]]

@@ -1,0 +1,457 @@
+## UPDATE: auto-label v2 -> baca vision_kit/PANDUAN_AUTOLABEL_V2.md (6_autolabel_model.py ditulis ulang, ada 12_kalibrasi_autolabel.py). Perintah lama tetap jalan.
+
+=====================================================
+ PANDUAN VISION KIT UNTUK PEMULA (SEMUA DALAM SATU FOLDER)
+ Versi dengan RONDE 1, 2, 3 ditulis lengkap
+=====================================================
+Dibuat dari CARA_KERJA_SIMPLE.txt. Semua file dan perintah memakai folder ~/KKI_PROYEK. Perintah bisa di-copy-paste ke Terminal, urut dari atas.
+Sebagian skrip di vision_kit.zip sudah dicek (5_train_export, 1_record, 4_split, 6, 7, 10, 11).
+Belum terbukti: training + export dengan data asli, dan 10_review_queue dengan model sungguhan.
+
+Tiap langkah ditandai mesin yang dipakai:
+  [LAPTOP]  = laptop GPU (olah data, label, latih)
+  [MINI PC] = komputer di kapal (cuma untuk rekam dan menjalankan model)
+
+Ganti dulu tulisan ini dengan milikmu:
+  NAMA       = username mini PC
+  IP_MINIPC  = alamat IP mini PC
+  NAMA_SESI  = nama folder sesi (lihat dengan perintah "ls")
+
+
+=====================================================
+ TUJUAN SEBENARNYA (BACA INI DULU)
+=====================================================
+Tujuannya BUKAN melabel data sebanyak-banyaknya.
+Tujuannya: MENEMUKAN gambar yang membuat model masih salah/bingung, lalu memperbaikinya.
+
+  Cara biasa     : label sebanyak mungkin, berharap bagus (banyak tenaga terbuang).
+  Cara panduan ini: model sendiri bilang "aku bingung di gambar ini".
+                    Kamu hanya mengoreksi bagian itu, lalu model belajar lagi.
+
+Seperti belajar untuk ujian: lebih efektif mengulang soal yang salah
+daripada mengulang soal yang sudah hafal.
+
+Supaya model tidak "berat sebelah" (hanya jago di kondisi aneh), ada 3 pengaman:
+  - Gambar BERAGAM (div1, lomba_div1)  : kondisi biasa tetap terwakili.
+  - QA ACAK (qa1, qa2, ...)            : mengecek kesalahan yang tidak ketahuan.
+  - Val dipisah per BLOK frame         : menguji model pada gambar yang belum dipelajari.
+
+Syarat supaya cara ini berhasil:
+  - Bibit 200 gambar harus bagus dan memuat keempat kelas (model v0 menentukan "mana yang sulit").
+  - Koreksimu harus benar. Menerima tebakan model begitu saja = model belajar kesalahannya sendiri.
+  - Model hanya tahu kalau dia RAGU. Kalau dia salah tapi yakin, frame itu lolos. Karena itu QA jangan dilewati.
+
+Kelas (urutan = nomor ID, sama dengan kode C++):
+  0 = hijau | 1 = merah | 2 = sbox | 3 = ubox
+
+mAP50 = "nilai ujian" model, skala 0 sampai 1. Makin tinggi makin bagus.
+
+3 ATURAN EMAS
+  1. Hanya gambar yang labelnya SUDAH KAMU PERIKSA yang boleh masuk training.
+  2. Folder "pool" = rekaman mentah. JANGAN diedit dan JANGAN dilabeli massal.
+  3. Latih dari "raw_node" (dibuat otomatis oleh 9_node_view.py), bukan dari gambar asli.
+
+CARA MEMBACA PANDUAN
+  - Baris python3, cd, ls, dan sejenisnya adalah PERINTAH. Copy-paste ke Terminal, tekan Enter.
+  - Tulisan setelah tanda # hanya komentar, tidak perlu diketik.
+  - Setelah tiap perintah, CEK HASILNYA. Kalau error, JANGAN LANJUT. Simpan pesan errornya.
+  - Kerjakan satu langkah, cek hasil, baru lanjut.
+
+
+=====================================================
+ PETA FOLDER (SEMUA KERJA DI DALAM ~/KKI_PROYEK)
+=====================================================
+ ~/KKI_PROYEK/
+     vision_kit/        skrip-skrip (dari zip). Perintah python dijalankan DARI SINI.
+        runs/           hasil training (otomatis)
+     kki_data/
+        pool/           rekaman latihan mentah dari kapal
+        pool_lomba/     rekaman lomba mentah (dipisah dari latihan)
+        raw/            gambar + label yang SUDAH dicek manusia
+           seed/          bibit 200 gambar (dilabel tangan)
+           ronde1/ ronde2/ ronde3/   frame sulit yang dikoreksi
+           div1/ div2/ div3/         gambar beragam yang dikoreksi (opsional)
+           lomba_r1/        frame sulit rekaman lomba (nama WAJIB diawali "lomba")
+           lomba_div1/      gambar beragam rekaman lomba (diawali "lomba")
+        raw_node/       salinan raw "versi node" (otomatis)
+        dataset/        train/val untuk YOLO (otomatis)
+        qa1/ qa2/ qa3/ qa_lomba/   sampel acak untuk menilai kualitas label (otomatis)
+     kki_model/         hasil .onnx dan .pt (otomatis)
+     venv/              program Python (supaya tidak bentrok dengan pengguna lain)
+
+CARA KERJA DI FOLDER INI (TANPA SHORTCUT)
+Semua perintah memakai alamat lengkap ~/KKI_PROYEK/... dan TIDAK ada file di luar folder itu.
+Tiga hal yang sudah dicek di kode skrip dan sudah ditangani di perintah di bawah:
+  - 7_select_diverse.py dan 10_review_queue.py punya bawaan --exclude ~/kki_data/raw,
+    jadi di sini selalu ditulis --exclude ~/KKI_PROYEK/kki_data/raw.
+  - 5_train_export.py punya bawaan --model-dir ~/kki_model,
+    jadi di sini selalu ditulis --model-dir ~/KKI_PROYEK/kki_model.
+  - Hasil training (folder runs) ditulis relatif terhadap folder tempat kamu menjalankan perintah,
+    jadi SELALU jalankan dari: cd ~/KKI_PROYEK/vision_kit  (hasilnya masuk ~/KKI_PROYEK/vision_kit/runs).
+
+
+=====================================================
+ BAGIAN 0. SIAPKAN FOLDER INDUK (SEKALI SAJA)
+=====================================================
+--- 0.1 [LAPTOP] Buat folder dan pasang kit ---
+(Buat folder dulu, lalu MASUKKAN vision_kit.zip ke dalam ~/KKI_PROYEK, misalnya dengan copy-paste lewat file manager.)
+
+mkdir -p ~/KKI_PROYEK/kki_data/pool ~/KKI_PROYEK/kki_data/pool_lomba ~/KKI_PROYEK/kki_data/raw ~/KKI_PROYEK/kki_model
+cd ~/KKI_PROYEK
+unzip ~/KKI_PROYEK/vision_kit.zip
+ls ~/KKI_PROYEK
+Hasil yang benar: terlihat kki_data, kki_model, vision_kit, dan vision_kit.zip.
+Setelah itu zip-nya boleh dihapus kalau mau (rm ~/KKI_PROYEK/vision_kit.zip), atau simpan sebagai cadangan.
+
+--- 0.2 [LAPTOP] Pasang program di dalam folder (disarankan) ---
+python3 -m venv ~/KKI_PROYEK/venv
+source ~/KKI_PROYEK/venv/bin/activate
+pip install ultralytics onnx onnxruntime pyyaml opencv-python labelImg
+nvidia-smi
+Hasil yang benar: di depan baris terminal muncul "(venv)", dan nvidia-smi menampilkan kartu GPU.
+Kalau GPU tidak tampil, JANGAN lanjut.
+
+PENTING: tiap kali membuka terminal BARU, jalankan ini dulu sebelum perintah python apa pun:
+source ~/KKI_PROYEK/venv/bin/activate
+
+
+=====================================================
+ BAGIAN 1. PERSIAPAN (SEKALI SAJA, DI RUMAH, ADA INTERNET)
+=====================================================
+--- 1.1 [LAPTOP] Download bobot awal YOLO11n (cukup sekali) ---
+cd ~/KKI_PROYEK/vision_kit
+python3 -c "from ultralytics import YOLO; YOLO('yolo11n.pt')"
+ls yolo11n.pt
+5_train_export.py otomatis memakai yolo11n.pt kalau kamu tidak menulis --weights (sudah dicek).
+Kalau file tidak ada, cari file-nya lalu salin ke ~/KKI_PROYEK/vision_kit.
+
+--- 1.2 [MINI PC] Siapkan perekam ---
+sudo apt install python3-opencv python3-numpy
+mkdir -p ~/KKI_PROYEK/kki_data/pool ~/KKI_PROYEK/kki_data/pool_lomba ~/KKI_PROYEK/kki_model
+
+--- 1.3 [LAPTOP] Salin skrip rekam ke mini PC ---
+scp ~/KKI_PROYEK/vision_kit/1_record.py NAMA@IP_MINIPC:~/KKI_PROYEK/
+
+--- 1.4 [LAPTOP] DRY-RUN: tes seluruh mesin pakai video apa saja (jangan dilewati) ---
+Tujuan: pastikan training dan export jalan SEBELUM berangkat. Pakai video apa saja (~/video_tes.mp4).
+
+cd ~/KKI_PROYEK/vision_kit
+python3 1_record.py --cams ~/video_tes.mp4 --out ~/KKI_PROYEK/kki_data/pool_dry --tag dry --interval 0.5 --max 150
+python3 7_select_diverse.py --raw ~/KKI_PROYEK/kki_data/pool_dry --out ~/KKI_PROYEK/kki_data/raw_dry/seed --total 60 --exclude ~/KKI_PROYEK/kki_data/raw
+for f in $(find ~/KKI_PROYEK/kki_data/raw_dry -name "*.jpg"); do touch "${f%.jpg}.txt"; done
+python3 9_node_view.py --src ~/KKI_PROYEK/kki_data/raw_dry --dst ~/KKI_PROYEK/kki_data/raw_dry_node
+python3 4_split.py --raw ~/KKI_PROYEK/kki_data/raw_dry_node --out ~/KKI_PROYEK/kki_data/dataset_dry --block 10
+python3 5_train_export.py --data ~/KKI_PROYEK/kki_data/dataset_dry/data.yaml --epochs 3 --batch 4 --name dry --model-dir ~/KKI_PROYEK/kki_model
+
+Hasil yang benar:
+  - tidak ada error
+  - tercetak "Export ONNX OK (opset 12)"
+  - tercetak "Output ONNX: (1, 8, 5040) -> kanal = 8"
+  - file ~/KKI_PROYEK/kki_model/dry.onnx ada
+Label di dry-run kosong, jadi mAP = 0. Itu NORMAL, yang dites cuma mesinnya.
+Catat waktu per epoch (bawaan training = 100 epoch, jadi kalikan 100 untuk perkiraan).
+Kalau "out of memory": turunkan angka --batch.
+Kalau error karena label kosong semua: beri label tangan 5-10 gambar lalu ulangi.
+
+Bersihkan setelah selesai:
+rm -rf ~/KKI_PROYEK/kki_data/pool_dry ~/KKI_PROYEK/kki_data/raw_dry ~/KKI_PROYEK/kki_data/raw_dry_node ~/KKI_PROYEK/kki_data/dataset_dry
+
+
+=====================================================
+ BAGIAN 2. AREA LATIHAN: BIBIT DAN MODEL PERTAMA (v0)
+=====================================================
+--- 2.1 [MINI PC] Rekam (matikan node vision dulu, kapal diatur RC manual) ---
+Tujuan: kumpulkan banyak frame. Lewati objek dekat-jauh, area silau, tepi lintasan, ubox terendam.
+
+python3 ~/KKI_PROYEK/1_record.py --cams 0 1 --out ~/KKI_PROYEK/kki_data/pool --tag latihan_pagi --interval 0.5 --fourcc MJPG
+
+Stop dengan Ctrl+C.
+Ganti --tag tiap ganti kondisi (latihan_siang, latihan_mendung).
+Hasil: folder ~/KKI_PROYEK/kki_data/pool/latihan_pagi_<waktu>/cam0 dan cam1 berisi foto.
+Catatan: skrip menyimpan 1 foto tiap 0,5 detik dan otomatis membuang foto yang buram atau mirip.
+
+--- 2.2 [LAPTOP] Salin rekaman ke laptop ---
+rsync -av NAMA@IP_MINIPC:~/KKI_PROYEK/kki_data/pool/ ~/KKI_PROYEK/kki_data/pool/
+
+--- 2.3 [LAPTOP] Pilih 200 gambar paling beragam (bibit) ---
+cd ~/KKI_PROYEK/vision_kit
+python3 7_select_diverse.py --raw ~/KKI_PROYEK/kki_data/pool --out ~/KKI_PROYEK/kki_data/raw/seed --total 200 --exclude ~/KKI_PROYEK/kki_data/raw
+ls ~/KKI_PROYEK/kki_data/raw/seed
+Hasil: "Terpilih 200 dari N gambar". Catat nama folder sesi yang muncul.
+(Angka 200 hanya BIBIT awal, bukan total data. Data berlabel bertambah tiap ronde.)
+
+--- 2.4 [LAPTOP] Label tangan di LabelImg (SEMUA 4 kelas) ---
+labelImg ~/KKI_PROYEK/kki_data/raw/seed/NAMA_SESI/cam0 ~/KKI_PROYEK/kki_data/raw/seed/NAMA_SESI/cam0/classes.txt
+
+Di LabelImg:
+  - Klik tombol format sampai tertulis "YOLO".
+  - Menu View > Auto Save mode (aktifkan).
+  - "Change Save Dir" = folder yang SAMA dengan gambar.
+  - Gambar tanpa objek: biarkan, jangan dihapus.
+  - Ulangi untuk cam1 dan tiap sesi. Boleh dibagi ke beberapa orang.
+Urutan kelas: 0 hijau, 1 merah, 2 sbox, 3 ubox.
+Kalau labelImg gagal dengan perintah di atas: jalankan "labelImg" saja, lalu Open Dir manual.
+
+--- 2.4b [LAPTOP] CEK jumlah label tiap kelas (wajib, sebelum training) ---
+cat $(find ~/KKI_PROYEK/kki_data/raw/seed -name "*.txt" ! -name classes.txt) | awk '{print $1}' | sort | uniq -c
+Contoh hasil:   80 0 / 95 1 / 40 2 / 25 3   (kiri = jumlah kotak, kanan = ID kelas)
+Keempat kelas (0,1,2,3) HARUS ada. Patokan kasar: minimal sekitar 30-50 kotak per kelas.
+Kalau ada kelas yang sedikit atau tidak ada, tambah gambar yang memuat kelas itu ke seed lalu labeli.
+
+--- 2.5 [LAPTOP] Latih model pertama (v0) ---
+cd ~/KKI_PROYEK/vision_kit
+python3 9_node_view.py --src ~/KKI_PROYEK/kki_data/raw --dst ~/KKI_PROYEK/kki_data/raw_node
+python3 4_split.py --raw ~/KKI_PROYEK/kki_data/raw_node --out ~/KKI_PROYEK/kki_data/dataset
+python3 5_train_export.py --data ~/KKI_PROYEK/kki_data/dataset/data.yaml --name latihan_v0 --model-dir ~/KKI_PROYEK/kki_model
+Hasil: "train: ... gambar, val: ... gambar", "mAP50 val = ...", "Output ONNX: (1, 8, 5040)",
+file ~/KKI_PROYEK/kki_model/latihan_v0.onnx dan .pt.
+CATAT angka mAP50 val ke LEMBAR CATATAN (lihat di bawah, Bagian 2.9).
+
+
+=====================================================
+ BAGIAN 2A. RONDE 1: MODEL v0 MENCARI TITIK LEMAHNYA
+=====================================================
+Ide ronde: model yang sekarang (v0) melihat SEMUA rekaman di pool, lalu memilih sendiri
+gambar yang dia ragukan (maks. 1.500). Kamu koreksi gambar itu, lalu model belajar lagi (v1).
+Gambar yang model yakin TETAP di pool, tidak dihapus, tidak dipakai training.
+
+--- A1. [LAPTOP] Model mencari frame sulit ---
+cd ~/KKI_PROYEK/vision_kit
+python3 10_review_queue.py --weights runs/latihan_v0/weights/best.pt --images ~/KKI_PROYEK/kki_data/pool \
+    --out ~/KKI_PROYEK/kki_data/raw/ronde1 --qa-out ~/KKI_PROYEK/kki_data/qa1 --budget 1500 --exclude ~/KKI_PROYEK/kki_data/raw
+Hasil: "Mencurigakan: X ... | lolos: Y | QA acak: Z".
+  - Mencurigakan = ada kotak dengan skor di bawah 0,5 (disalin ke raw/ronde1, SUDAH ada label tebakan).
+  - Lolos        = model yakin, tetap di pool.
+  - QA acak      = sampel kecil dari yang lolos (5%), disalin ke qa1 hanya untuk menilai kualitas.
+
+--- A2. [LAPTOP] Lihat nama folder sesinya ---
+ls ~/KKI_PROYEK/kki_data/raw/ronde1
+
+--- A3. [LAPTOP] Koreksi SEMUA gambar di LabelImg (ulangi untuk cam1 dan tiap sesi) ---
+labelImg ~/KKI_PROYEK/kki_data/raw/ronde1/NAMA_SESI/cam0 ~/KKI_PROYEK/kki_data/raw/ronde1/NAMA_SESI/cam0/classes.txt
+Tebakan model sudah ada, kamu tinggal memperbaiki: geser kotak, ganti kelas, hapus kotak salah,
+TAMBAH kotak yang terlewat. Kalau tebakan benar, biarkan. Jangan menerima begitu saja karena capek.
+
+--- A4. (Opsional, tambah cakupan) gambar beragam, dilabel model lalu dikoreksi semua ---
+python3 7_select_diverse.py --raw ~/KKI_PROYEK/kki_data/pool --out ~/KKI_PROYEK/kki_data/raw/div1 --total 1500 --exclude ~/KKI_PROYEK/kki_data/raw
+python3 6_autolabel_model.py --weights runs/latihan_v0/weights/best.pt --images ~/KKI_PROYEK/kki_data/raw/div1
+Lalu koreksi semuanya di LabelImg (sama seperti A3, folder div1).
+JANGAN arahkan 6_autolabel_model.py ke pool! (dia menulis label ke SEMUA gambar di folder itu)
+Untuk pemula: boleh dilewati dulu di ronde pertama.
+
+--- A5. (Opsional, disarankan) Nilai kualitas label ---
+Buka tiap gambar yang terdaftar di ~/KKI_PROYEK/kki_data/qa1/qa_list.txt, lalu buat file
+~/KKI_PROYEK/kki_data/qa_result.txt, satu baris per gambar:
+    /path/gambar.jpg,ok          atau          /path/gambar.jpg,salah
+python3 10_review_queue.py --report ~/KKI_PROYEK/kki_data/qa_result.txt
+Hasil: "label salah X% (95%: a% - b%)". Kalau tinggi, model sering salah tapi yakin -> tambah review.
+
+--- A6. [LAPTOP] Latih ulang jadi v1 ---
+python3 9_node_view.py --src ~/KKI_PROYEK/kki_data/raw --dst ~/KKI_PROYEK/kki_data/raw_node
+python3 4_split.py --raw ~/KKI_PROYEK/kki_data/raw_node --out ~/KKI_PROYEK/kki_data/dataset
+python3 5_train_export.py --data ~/KKI_PROYEK/kki_data/dataset/data.yaml \
+    --weights runs/latihan_v0/weights/best.pt --lr0 0.001 --name latihan_v1 --model-dir ~/KKI_PROYEK/kki_model
+
+--- A7. Cek hasil ---
+Catat mAP50 val v1 di LEMBAR CATATAN. Harus LEBIH TINGGI dari v0.
+  Naik   -> lanjut Ronde 2.
+  Turun  -> JANGAN lanjut. Pakai v0, periksa lagi gambar yang baru dikoreksi (kemungkinan ada label salah).
+
+
+=====================================================
+ BAGIAN 2B. RONDE 2: MODEL v1 (YANG LEBIH PINTAR) MENCARI LAGI
+=====================================================
+Kalau ada rekaman BARU, salin dulu ke laptop (langkah 2.2) supaya masuk pool.
+Langkah bibit (2.3 dan 2.4) JANGAN diulang.
+Frame yang sudah kamu koreksi di ronde 1 OTOMATIS dilewati (bawaan --exclude = ~/KKI_PROYEK/kki_data/raw).
+Yang diperiksa: frame baru + frame lama yang belum pernah direview. Foto yang dulu "lolos"
+bisa jadi "mencurigakan" sekarang karena model sudah berubah.
+
+--- B1. [LAPTOP] Model v1 mencari frame sulit ---
+cd ~/KKI_PROYEK/vision_kit
+python3 10_review_queue.py --weights runs/latihan_v1/weights/best.pt --images ~/KKI_PROYEK/kki_data/pool \
+    --out ~/KKI_PROYEK/kki_data/raw/ronde2 --qa-out ~/KKI_PROYEK/kki_data/qa2 --budget 1500 --exclude ~/KKI_PROYEK/kki_data/raw
+
+--- B2. Lihat sesi dan koreksi SEMUA gambar ---
+ls ~/KKI_PROYEK/kki_data/raw/ronde2
+labelImg ~/KKI_PROYEK/kki_data/raw/ronde2/NAMA_SESI/cam0 ~/KKI_PROYEK/kki_data/raw/ronde2/NAMA_SESI/cam0/classes.txt
+
+--- B3. (Opsional) gambar beragam ---
+python3 7_select_diverse.py --raw ~/KKI_PROYEK/kki_data/pool --out ~/KKI_PROYEK/kki_data/raw/div2 --total 1500 --exclude ~/KKI_PROYEK/kki_data/raw
+python3 6_autolabel_model.py --weights runs/latihan_v1/weights/best.pt --images ~/KKI_PROYEK/kki_data/raw/div2
+Lalu koreksi semuanya di LabelImg.
+
+--- B4. (Opsional) nilai kualitas label ---
+(buat ~/KKI_PROYEK/kki_data/qa_result.txt dari ~/KKI_PROYEK/kki_data/qa2/qa_list.txt, lalu:)
+python3 10_review_queue.py --report ~/KKI_PROYEK/kki_data/qa_result.txt
+
+--- B5. [LAPTOP] Latih ulang jadi v2 ---
+python3 9_node_view.py --src ~/KKI_PROYEK/kki_data/raw --dst ~/KKI_PROYEK/kki_data/raw_node
+python3 4_split.py --raw ~/KKI_PROYEK/kki_data/raw_node --out ~/KKI_PROYEK/kki_data/dataset
+python3 5_train_export.py --data ~/KKI_PROYEK/kki_data/dataset/data.yaml \
+    --weights runs/latihan_v1/weights/best.pt --lr0 0.001 --name latihan_v2 --model-dir ~/KKI_PROYEK/kki_model
+
+--- B6. Cek hasil ---
+Catat mAP50 val v2. Naik -> lanjut Ronde 3. Turun atau sama -> berhenti, pakai v1.
+
+
+=====================================================
+ BAGIAN 2C. RONDE 3: MODEL v2 MENCARI LAGI
+=====================================================
+--- C1. [LAPTOP] Model v2 mencari frame sulit ---
+cd ~/KKI_PROYEK/vision_kit
+python3 10_review_queue.py --weights runs/latihan_v2/weights/best.pt --images ~/KKI_PROYEK/kki_data/pool \
+    --out ~/KKI_PROYEK/kki_data/raw/ronde3 --qa-out ~/KKI_PROYEK/kki_data/qa3 --budget 1500 --exclude ~/KKI_PROYEK/kki_data/raw
+
+--- C2. Lihat sesi dan koreksi SEMUA gambar ---
+ls ~/KKI_PROYEK/kki_data/raw/ronde3
+labelImg ~/KKI_PROYEK/kki_data/raw/ronde3/NAMA_SESI/cam0 ~/KKI_PROYEK/kki_data/raw/ronde3/NAMA_SESI/cam0/classes.txt
+
+--- C3. (Opsional) gambar beragam ---
+python3 7_select_diverse.py --raw ~/KKI_PROYEK/kki_data/pool --out ~/KKI_PROYEK/kki_data/raw/div3 --total 1500 --exclude ~/KKI_PROYEK/kki_data/raw
+python3 6_autolabel_model.py --weights runs/latihan_v2/weights/best.pt --images ~/KKI_PROYEK/kki_data/raw/div3
+Lalu koreksi semuanya di LabelImg.
+
+--- C4. (Opsional) nilai kualitas label ---
+(buat ~/KKI_PROYEK/kki_data/qa_result.txt dari ~/KKI_PROYEK/kki_data/qa3/qa_list.txt, lalu:)
+python3 10_review_queue.py --report ~/KKI_PROYEK/kki_data/qa_result.txt
+
+--- C5. [LAPTOP] Latih ulang jadi v3 ---
+python3 9_node_view.py --src ~/KKI_PROYEK/kki_data/raw --dst ~/KKI_PROYEK/kki_data/raw_node
+python3 4_split.py --raw ~/KKI_PROYEK/kki_data/raw_node --out ~/KKI_PROYEK/kki_data/dataset
+python3 5_train_export.py --data ~/KKI_PROYEK/kki_data/dataset/data.yaml \
+    --weights runs/latihan_v2/weights/best.pt --lr0 0.001 --name latihan_v3 --model-dir ~/KKI_PROYEK/kki_model
+
+--- C6. Cek hasil ---
+Catat mAP50 val v3. Naik -> boleh Ronde 4. Tidak naik -> berhenti, pakai v2.
+
+
+=====================================================
+ BAGIAN 2D. RONDE 4, 5, ... (POLA SAMA)
+=====================================================
+Ganti angkanya saja:
+
+            Ronde 1   Ronde 2   Ronde 3   Ronde 4
+ --weights  v0        v1        v2        v3
+ --out      ronde1    ronde2    ronde3    ronde4
+ --qa-out   qa1       qa2       qa3       qa4
+ div        div1      div2      div3      div4
+ --name     v1        v2        v3        v4
+ (nama lengkapnya latihan_v1, latihan_v2, dst.)
+
+Berhenti kalau mAP50 val tidak naik lagi atau waktu habis.
+Syarat: jangan pindah atau ganti nama file di raw/<ronde>/<sesi>/<cam>/ (nama sesi dan file harus
+tetap sama dengan di pool), kalau tidak, gambar yang sama dianggap baru.
+
+
+=====================================================
+ BAGIAN 2.9 LEMBAR CATATAN mAP50 (ISI TIAP SELESAI TRAINING)
+=====================================================
+ Model         mAP50 val    Jumlah gambar train   Catatan
+ latihan_v0    ........     ........              bibit 200
+ latihan_v1    ........     ........              setelah ronde 1
+ latihan_v2    ........     ........              setelah ronde 2
+ latihan_v3    ........     ........              setelah ronde 3
+ lomba_v1      ........     ........              setelah rekaman lomba
+
+Cara melihat mAP50:
+  1. Di terminal, baris "mAP50 val = ..." di akhir training.
+  2. cat ~/KKI_PROYEK/vision_kit/runs/latihan_v1/results.csv   (kolom biasanya bernama metrics/mAP50(B), lihat baris terakhir)
+  3. Gambar grafik: ~/KKI_PROYEK/vision_kit/runs/latihan_v1/results.png
+mAP50 hanya SATU angka untuk semua kelas. Perhatikan juga tabel per kelas kalau tercetak
+(hijau, merah, sbox, ubox), karena ubox/sbox biasanya yang paling lemah.
+
+
+=====================================================
+ BAGIAN 3. LOKASI LOMBA (1-2 hari)
+=====================================================
+(latihan_v2 di bawah = versi latihan TERAKHIR yang kamu punya. Kalau sudah sampai v3, pakai latihan_v3.)
+
+--- 3.1 [MINI PC] Rekam lomba ke folder terpisah ---
+mkdir -p ~/KKI_PROYEK/kki_data/pool_lomba
+python3 ~/KKI_PROYEK/1_record.py --cams 0 1 --out ~/KKI_PROYEK/kki_data/pool_lomba --tag lomba_pagi --interval 0.5 --fourcc MJPG
+
+--- 3.2 [LAPTOP] Salin ke laptop ---
+rsync -av NAMA@IP_MINIPC:~/KKI_PROYEK/kki_data/pool_lomba/ ~/KKI_PROYEK/kki_data/pool_lomba/
+
+--- 3.3 [LAPTOP] Cari frame sulit + gambar beragam dari rekaman lomba ---
+cd ~/KKI_PROYEK/vision_kit
+python3 10_review_queue.py --weights runs/latihan_v2/weights/best.pt --images ~/KKI_PROYEK/kki_data/pool_lomba \
+    --out ~/KKI_PROYEK/kki_data/raw/lomba_r1 --qa-out ~/KKI_PROYEK/kki_data/qa_lomba --budget 1500 --exclude ~/KKI_PROYEK/kki_data/raw
+python3 7_select_diverse.py --raw ~/KKI_PROYEK/kki_data/pool_lomba --out ~/KKI_PROYEK/kki_data/raw/lomba_div1 --total 300 --exclude ~/KKI_PROYEK/kki_data/raw
+python3 6_autolabel_model.py --weights runs/latihan_v2/weights/best.pt --images ~/KKI_PROYEK/kki_data/raw/lomba_div1
+Lalu koreksi SEMUA gambar di raw/lomba_r1 dan raw/lomba_div1 di LabelImg (cara sama seperti 2.4).
+Nama folder WAJIB diawali "lomba" (sudah benar di atas).
+
+--- 3.4 [LAPTOP] Gabung dengan data latihan, gandakan data lomba 3x, latih lanjut ---
+cd ~/KKI_PROYEK/vision_kit
+python3 9_node_view.py --src ~/KKI_PROYEK/kki_data/raw --dst ~/KKI_PROYEK/kki_data/raw_node
+python3 4_split.py --raw ~/KKI_PROYEK/kki_data/raw_node --out ~/KKI_PROYEK/kki_data/dataset
+python3 11_oversample.py --dataset ~/KKI_PROYEK/kki_data/dataset --prefix lomba --times 3
+python3 5_train_export.py --data ~/KKI_PROYEK/kki_data/dataset/data.yaml \
+    --weights runs/latihan_v2/weights/best.pt --lr0 0.001 --epochs 50 --name lomba_v1 --model-dir ~/KKI_PROYEK/kki_model
+Hasil: "N gambar lomba x3 -> total train sekarang ...", "mAP50 val = ...", file ~/KKI_PROYEK/kki_model/lomba_v1.onnx.
+Kalau lomba_v1 TIDAK lebih baik dari model latihan terbaik, pakai model latihan terbaik.
+
+
+=====================================================
+ BAGIAN 4. PASANG KE KAPAL
+=====================================================
+--- 4.1 [LAPTOP] Kirim model ke mini PC ---
+scp ~/KKI_PROYEK/kki_model/lomba_v1.onnx NAMA@IP_MINIPC:~/KKI_PROYEK/kki_model/
+
+--- 4.2 [MINI PC] Cek model ---
+python3 -c "import onnxruntime as o, numpy as n; s=o.InferenceSession('$HOME/KKI_PROYEK/kki_model/lomba_v1.onnx'); print(s.run(None, {s.get_inputs()[0].name: n.zeros((1,3,384,640),'float32')})[0].shape)"
+Harus tercetak (1, 8, 5040).
+
+--- 4.3 [MINI PC] Jalankan ---
+ros2 run kki_26 vision1 --ros-args -p model_path:=$HOME/KKI_PROYEK/kki_model/lomba_v1.onnx
+ros2 run kki_26 vision2 --ros-args -p model_path:=$HOME/KKI_PROYEK/kki_model/lomba_v1.onnx
+Pastikan input_width = 640 dan input_height = 384 di kode C++
+(sama dengan --export-imgsz 384 640 di 5_train_export.py).
+Uji di air: lihat stream, pastikan hijau/merah/sbox/ubox terdeteksi benar.
+Kalau jelek: ulangi 3.1 sampai 3.4 dengan rekaman baru.
+
+
+=====================================================
+ BAGIAN 5. ESTIMASI WAKTU
+=====================================================
+Terukur (data sintetis, 1 inti CPU): 7_select_diverse ~3 ms/gambar, 9_node_view ~4 ms/gambar.
+BELUM terukur: training dan 10_review_queue -> catat dari dry-run (1.4).
+Yang paling lama: review manual, kira-kira 5-10 detik/gambar.
+1.500 gambar = 2-4 jam tenaga orang; dibagi 4 orang sekitar 1 jam. Itu per RONDE.
+
+
+=====================================================
+ BAGIAN 6. JEBAKAN (BACA SEBELUM MULAI)
+=====================================================
+- Selalu jalankan perintah python dari ~/KKI_PROYEK/vision_kit (cd ~/KKI_PROYEK/vision_kit dulu).
+- Di terminal baru, jalankan "source ~/KKI_PROYEK/venv/bin/activate" dulu.
+- Jangan jalankan 4_split.py di pool atau di folder qa*. Selalu pakai raw_node.
+- Jangan arahkan 6_autolabel_model.py ke pool. Dia menulis label ke SEMUA gambar di folder itu.
+  Hanya untuk folder kecil yang pasti direview semua (div1, div2, lomba_div1).
+- Val dipisah per BLOK frame (frame berdekatan hampir kembar). Jangan diubah jadi acak.
+- Ubox terendam: warna bergeser, HSV tidak andal -> pakai label tangan + model.
+- Nama folder rekaman lomba di raw harus diawali "lomba".
+- Jangan menerima tebakan model begitu saja saat mengoreksi.
+- mAP val bagus tapi jelek di kapal: cek input_width/height C++ dan pastikan latih dari 9_node_view.
+- Kalau hasil ronde turun: pakai model ronde sebelumnya, periksa label yang baru dikoreksi.
+- Kalau error: simpan pesan lengkap + ~/KKI_PROYEK/vision_kit/runs/<nama>/results.csv.
+
+BELUM TERUJI: training + export asli, 10_review_queue dengan model sungguhan,
+seleksi pada gambar air/silau sungguhan.
+
+
+=====================================================
+ BAGIAN 7. ATURAN UNTUK PENGGUNA LAIN DI KOMPUTER INI
+=====================================================
+Semua file proyek ada di ~/KKI_PROYEK. Mohon:
+  - JANGAN hapus, pindah, atau ganti nama isi folder ~/KKI_PROYEK.
+  - JANGAN sentuh ~/KKI_PROYEK/kki_data/pool (rekaman mentah) dan kki_data/raw (label yang sudah dicek).
+    Isinya hasil kerja manual dan susah diulang.
+  - Jangan pip install di luar venv proyek ini.
+
+Cadangan berkala (ganti /MEDIA/BACKUP dengan lokasi flashdisk/hard disk):
+rsync -av ~/KKI_PROYEK/kki_data/raw/ /MEDIA/BACKUP/raw/
+rsync -av ~/KKI_PROYEK/kki_model/ /MEDIA/BACKUP/kki_model/
+

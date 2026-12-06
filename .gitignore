@@ -1,0 +1,18 @@
+# data dan model, terlalu besar untuk GitHub
+kki_data/
+runs/
+*.pt
+*.onnx
+*.jpg
+*.jpeg
+*.png
+*.mp4
+
+# hasil kalibrasi dan audit
+autolabel_thresholds.json
+audit_preview/
+audit_label.txt
+
+__pycache__/
+*.pyc
+.venv/
